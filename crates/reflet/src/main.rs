@@ -86,6 +86,12 @@ async fn main() -> Result<()> {
             config.event_log.file.as_deref(),
         )
         .context("failed to create event log")?
+        .with_max_file_size(
+            config
+                .event_log
+                .max_file_size_mb
+                .saturating_mul(1024 * 1024),
+        )
     } else {
         EventLog::disabled()
     }

@@ -48,10 +48,17 @@ pub struct EventLogConfig {
     pub buffer_size: usize,
     #[serde(default)]
     pub file: Option<String>,
+    /// Size in MiB above which `file` rotates to `<file>.1` (0 = no limit).
+    #[serde(default = "default_event_max_file_size_mb")]
+    pub max_file_size_mb: u64,
 }
 
 fn default_event_buffer_size() -> usize {
     10_000
+}
+
+fn default_event_max_file_size_mb() -> u64 {
+    100
 }
 
 impl Default for EventLogConfig {
@@ -60,6 +67,7 @@ impl Default for EventLogConfig {
             enabled: false,
             buffer_size: default_event_buffer_size(),
             file: None,
+            max_file_size_mb: default_event_max_file_size_mb(),
         }
     }
 }

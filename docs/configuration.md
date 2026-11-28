@@ -132,12 +132,14 @@ Route event logging. Records announcements, withdrawals, and session state chang
 | `enabled` | boolean | `false` | Enable event logging. |
 | `buffer_size` | integer | `10000` | Number of recent events kept in the in-memory buffer. Must be greater than 0 when enabled. |
 | `file` | string | *(none)* | Path to a JSONL file for persistent event storage. When set, events are appended to this file in addition to the in-memory buffer. |
+| `max_file_size_mb` | integer | `100` | Size in MiB above which `file` is renamed to `<file>.1` and a new file is started. The previous `<file>.1` is deleted, so the disk use stays below about twice this value. `0` disables the limit. |
 
 ```toml
 [event_log]
 enabled = true
 buffer_size = 10000
 file = "/var/log/reflet/events.jsonl"
+max_file_size_mb = 100
 ```
 
 ## `[snapshots]`

@@ -80,6 +80,7 @@ families = ["ipv4-unicast", "ipv6-unicast"]
 # enabled = true
 # buffer_size = 10000              # number of recent events kept in memory
 # file = "/var/log/reflet/events.jsonl"  # optional: persist events to disk as JSONL
+# max_file_size_mb = 100           # rotate the file to <file>.1 above this size (0 = no limit)
 
 [logging]
 level = "info"                  # tracing level filter

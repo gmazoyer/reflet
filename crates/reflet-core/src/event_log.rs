@@ -1,7 +1,8 @@
 use std::collections::VecDeque;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
@@ -77,7 +78,56 @@ struct EventLogInner {
     buffer: VecDeque<RouteEvent>,
     max_events: usize,
     next_seq: u64,
-    file_writer: Option<BufWriter<std::fs::File>>,
+    file_writer: Option<EventFile>,
+}
+
+/// The JSONL output file. When it grows above `max_size` bytes, it is
+/// renamed to `<path>.1` (which replaces an older `<path>.1`) and a new
+/// file is started. A `max_size` of 0 means no limit.
+struct EventFile {
+    path: PathBuf,
+    writer: BufWriter<File>,
+    size: u64,
+    max_size: u64,
+}
+
+impl EventFile {
+    fn open(path: &str) -> io::Result<Self> {
+        let file = OpenOptions::new().create(true).append(true).open(path)?;
+        let size = file.metadata()?.len();
+        Ok(Self {
+            path: PathBuf::from(path),
+            writer: BufWriter::new(file),
+            size,
+            max_size: 0,
+        })
+    }
+
+    fn write_line(&mut self, line: &str) {
+        let len = line.len() as u64 + 1;
+        if self.max_size > 0 && self.size > 0 && self.size + len > self.max_size {
+            self.rotate();
+        }
+        if writeln!(self.writer, "{}", line).is_ok() {
+            self.size += len;
+        }
+    }
+
+    fn rotate(&mut self) {
+        let _ = self.writer.flush();
+        let mut backup = self.path.clone().into_os_string();
+        backup.push(".1");
+        // On error, keep the current handle so that no event is lost.
+        if std::fs::rename(&self.path, &backup).is_ok()
+            && let Ok(file) = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)
+        {
+            self.writer = BufWriter::new(file);
+            self.size = 0;
+        }
+    }
 }
 
 /// A bounded ring buffer of route events with optional JSONL file output.
@@ -91,10 +141,7 @@ impl EventLog {
     /// Create a new event log with the given capacity and optional file path.
     pub fn new(max_events: usize, file_path: Option<&str>) -> io::Result<Self> {
         let file_writer = match file_path {
-            Some(path) => {
-                let file = OpenOptions::new().create(true).append(true).open(path)?;
-                Some(BufWriter::new(file))
-            }
+            Some(path) => Some(EventFile::open(path)?),
             None => None,
         };
 
@@ -120,6 +167,14 @@ impl EventLog {
             })),
             notifier: Arc::new(|| {}),
         }
+    }
+
+    /// Set the size in bytes above which the JSONL file rotates (0 = no limit).
+    pub fn with_max_file_size(self, max_size: u64) -> Self {
+        if let Some(ref mut file) = self.inner.lock().unwrap().file_writer {
+            file.max_size = max_size;
+        }
+        self
     }
 
     /// Set a notifier callback that fires after each event is pushed.
@@ -215,10 +270,10 @@ impl EventLog {
             inner.next_seq += 1;
 
             // Write to file if configured
-            if let Some(ref mut writer) = inner.file_writer
+            if let Some(ref mut file) = inner.file_writer
                 && let Ok(line) = serde_json::to_string(&event)
             {
-                let _ = writeln!(writer, "{}", line);
+                file.write_line(&line);
             }
 
             // Push to ring buffer
@@ -265,8 +320,8 @@ impl EventLog {
     /// Flush the file writer (call on shutdown).
     pub fn flush(&self) {
         let mut inner = self.inner.lock().unwrap();
-        if let Some(ref mut writer) = inner.file_writer {
-            let _ = writer.flush();
+        if let Some(ref mut file) = inner.file_writer {
+            let _ = file.writer.flush();
         }
     }
 }
@@ -539,6 +594,31 @@ mod tests {
         let event: RouteEvent = serde_json::from_str(lines[1]).unwrap();
         assert_eq!(event.event_type, RouteEventType::SessionUp);
         assert_eq!(event.remote_asn, Some(65001));
+    }
+
+    #[test]
+    fn file_rotation() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("events.jsonl");
+        let log = EventLog::new(100, Some(file_path.to_str().unwrap()))
+            .unwrap()
+            .with_max_file_size(300);
+
+        for _ in 0..10 {
+            log.push_session_up("10.0.0.1".to_string(), 65001);
+        }
+        log.flush();
+
+        let current = std::fs::read_to_string(&file_path).unwrap();
+        let backup = std::fs::read_to_string(dir.path().join("events.jsonl.1")).unwrap();
+        assert!(current.len() <= 300);
+        assert!(backup.len() <= 300);
+        // The newest event is in the current file, and no line is cut.
+        let last: RouteEvent = serde_json::from_str(current.lines().last().unwrap()).unwrap();
+        assert_eq!(last.seq, 10);
+        for line in backup.lines() {
+            serde_json::from_str::<RouteEvent>(line).unwrap();
+        }
     }
 
     #[test]
