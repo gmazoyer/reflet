@@ -2,7 +2,11 @@
 
 All notable changes to Reflet will be documented in this file.
 
-## Unreleased
+## 0.2.1 - 2026-11-28
+
+Reflet shows the ASPA verification status of each route. Peers can send
+IPv4 routes with an IPv6 next hop. The event log file no longer grows
+without a limit.
 
 ### Changes that can need an action after the upgrade
 - The `rpki_status` field of a route in the API is `unknown`, not
@@ -15,6 +19,20 @@ All notable changes to Reflet will be documented in this file.
   status of valid or invalid when a VRP covers it. Before, the status was
   always `unknown`. The `origin_as` field in the API and in the events is
   the local AS, where it was `null`.
+
+### Event log file size
+- The event log file rotates to `<file>.1` when it gets larger than
+  `max_file_size_mb` in `[event_log]` (default 100). The previous
+  `<file>.1` is deleted. Before, the file grew without a limit. Set
+  `max_file_size_mb = 0` to keep the full history.
+
+### IPv6 next hops for IPv4 routes
+- Peers can send IPv4 routes with an IPv6 next hop (RFC 8950). Reflet
+  also keeps the link-local next hop that a peer sends.
+
+### Peer IDs with hidden peer addresses
+- With `hide_peer_addresses` on, the API shows the peer name as the peer
+  ID, and the `peer_id` filter of the events takes the peer name.
 
 ### RPKI fetch
 - When Reflet has no VRPs, for example because the validator was not ready
